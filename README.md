@@ -1,3 +1,5 @@
+**Українська** · [English](README.en.md) · [Deutsch](README.de.md)
+
 # telegram-mcp
 
 Віддалений MCP-сервер для Telegram: читання і, за бажанням, надсилання тексту; транспорт **Streamable HTTP**, авторизація **OAuth 2.1**

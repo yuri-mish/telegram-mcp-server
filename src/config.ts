@@ -31,8 +31,8 @@ const schema = z.object({
   TELEGRAM_SEND_ENABLED: bool.default(false),
   /** Запобіжник: скільки повідомлень на годину можна надіслати. */
   TELEGRAM_SEND_MAX_PER_HOUR: z.coerce.number().int().positive().default(20),
-  /** Файлове сховище, з якого send_file бере файли. Інших адрес сервер не завантажує. */
-  TELEGRAM_FILE_STORE_URL: z.url().default('https://files.example.com'),
+  /** Файлове сховище, з якого send_file бере файли. Інших адрес сервер не завантажує. Не задано — send_file вимкнений. */
+  TELEGRAM_FILE_STORE_URL: z.url().optional(),
   /** Найбільший файл для send_file, МБ. Telegram стискає фото понад 10 МБ лише як документ. */
   TELEGRAM_FILE_MAX_MB: z.coerce.number().int().positive().max(2000).default(20),
   /** Ключ клієнта file-api. Без нього prepare_upload і send_file з file_id вимкнені, працюють лише посилання. */
@@ -59,7 +59,8 @@ const schema = z.object({
 export type Config = z.infer<typeof schema> & {
   publicUrl: URL;
   mcpResourceUrl: URL;
-  fileStoreUrl: URL;
+  /** Є лише коли задано TELEGRAM_FILE_STORE_URL; без нього send_file і prepare_upload не реєструються. */
+  fileStoreUrl?: URL;
   staticRedirectUris: string[];
 };
 
@@ -74,8 +75,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (publicUrl.protocol !== 'https:' && publicUrl.hostname !== 'localhost' && publicUrl.hostname !== '127.0.0.1') {
     throw new Error('PUBLIC_URL має бути https (крім localhost).');
   }
-  const fileStoreUrl = new URL(value.TELEGRAM_FILE_STORE_URL);
-  if (fileStoreUrl.protocol !== 'https:' && fileStoreUrl.hostname !== 'localhost' && fileStoreUrl.hostname !== '127.0.0.1') {
+  const fileStoreUrl = value.TELEGRAM_FILE_STORE_URL ? new URL(value.TELEGRAM_FILE_STORE_URL) : undefined;
+  if (fileStoreUrl && fileStoreUrl.protocol !== 'https:' && fileStoreUrl.hostname !== 'localhost' && fileStoreUrl.hostname !== '127.0.0.1') {
     throw new Error('TELEGRAM_FILE_STORE_URL має бути https (крім localhost).');
   }
   if (!value.OAUTH_ALLOW_DCR && !value.OAUTH_STATIC_CLIENT_ID) {

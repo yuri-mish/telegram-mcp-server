@@ -1,8 +1,18 @@
 import type { Config } from '../config.js';
 import { getLogger, withOperation } from '../logging/logger.js';
 import { fingerprint } from '../logging/redact.js';
+import { currentTrace } from '../logging/context.js';
 
 const log = getLogger('telegram.fileStore');
+
+/**
+ * Наскрізне відстеження: traceId поточної операції йде у сховище заголовком x-trace-id,
+ * file-api бере його за свій traceId — один і той самий id у логах обох сервісів.
+ */
+function traceHeaders(): Record<string, string> {
+  const traceId = currentTrace()?.traceId;
+  return traceId ? { 'x-trace-id': traceId } : {};
+}
 
 export interface DownloadedFile {
   name: string;
@@ -18,15 +28,22 @@ const LINK_PATH = /^\/v1\/(s\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
  * Інших адрес сервер не завантажує: інакше через нього можна було б дістатися
  * внутрішніх сервісів або підсунути довільний файл з інтернету.
  */
+/** Адреса сховища; без неї файлові інструменти не реєструються, тож тут це лише страховка. */
+function storeUrl(config: Config): URL {
+  if (!config.fileStoreUrl) throw new Error('Файлове сховище не налаштоване на сервері. Нічого не надіслано.');
+  return config.fileStoreUrl;
+}
+
 export function checkFileLink(config: Config, link: string): URL {
+  const store = storeUrl(config);
   let url: URL;
   try {
     url = new URL(link.trim());
   } catch {
     throw new Error('Це не посилання. Потрібне посилання з файлового сховища (кнопка «Поділитися»).');
   }
-  if (url.origin !== config.fileStoreUrl.origin || !LINK_PATH.test(url.pathname) || url.search || url.username) {
-    throw new Error(`Приймаються лише посилання на файли з ${config.fileStoreUrl.host} (кнопка «Поділитися»). Нічого не надіслано.`);
+  if (url.origin !== store.origin || !LINK_PATH.test(url.pathname) || url.search || url.username) {
+    throw new Error(`Приймаються лише посилання на файли з ${store.host} (кнопка «Поділитися»). Нічого не надіслано.`);
   }
   return url;
 }
@@ -70,6 +87,7 @@ export async function downloadFile(config: Config, link: string): Promise<Downlo
       response = await fetch(url, {
         // Сховище віддає файл одразу; переадресація означала б іншу адресу, яку ми не перевіряли.
         redirect: 'error',
+        headers: traceHeaders(),
         signal: AbortSignal.timeout(config.TELEGRAM_TIMEOUT_MS * 2)
       });
     } catch (err) {
@@ -107,10 +125,10 @@ async function storeApi(config: Config, path: string, body: unknown): Promise<{ 
   if (!config.TELEGRAM_FILE_STORE_KEY) throw new Error('Завантаження у сховище не налаштоване на сервері.');
   let response: Response;
   try {
-    response = await fetch(new URL(path, config.fileStoreUrl), {
+    response = await fetch(new URL(path, storeUrl(config)), {
       method: 'POST',
       redirect: 'error',
-      headers: { authorization: `Bearer ${config.TELEGRAM_FILE_STORE_KEY}`, 'content-type': 'application/json' },
+      headers: { ...traceHeaders(), authorization: `Bearer ${config.TELEGRAM_FILE_STORE_KEY}`, 'content-type': 'application/json' },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(config.TELEGRAM_TIMEOUT_MS)
     });

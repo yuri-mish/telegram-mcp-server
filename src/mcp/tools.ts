@@ -186,6 +186,8 @@ export function registerTools(server: McpServer, config: Config, canSend: boolea
     )
   );
 
+  // Файли — лише коли налаштоване файлове сховище; без нього send_file і prepare_upload не з'являються.
+  if (!config.fileStoreUrl) return;
   const canUpload = Boolean(config.TELEGRAM_FILE_STORE_KEY);
   const HOST = config.fileStoreUrl.host;
 

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+logs/
+data/
+
+# Секрети: ніколи не комітяться
+.env
+.env.*
+!.env.example
+
+*.log
+
+# Створюється хуком розгортання на сервері
+.deployed-sha
+*.tsbuildinfo
+.DS_Store

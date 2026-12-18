@@ -1,0 +1,27 @@
+{
+  // Використовуємо typescript із node_modules, а не вбудований у VSCode.
+  "typescript.tsdk": "node_modules/typescript/lib",
+  "typescript.enablePromptUseWorkspaceTsdk": true,
+  "typescript.preferences.importModuleSpecifierEnding": "js",
+  "editor.formatOnSave": true,
+  "editor.tabSize": 2,
+  "files.eol": "\n",
+  "files.insertFinalNewline": true,
+  "files.trimTrailingWhitespace": true,
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/dist": true,
+    "**/logs": true,
+    "**/data": true
+  },
+  "files.watcherExclude": {
+    "**/node_modules/**": true,
+    "**/dist/**": true,
+    "**/logs/**": true
+  },
+  // .env містить секрети — хай не підсвічується у звичайному редакторі помилково.
+  "files.associations": {
+    ".env.example": "dotenv",
+    ".env.local": "dotenv"
+  }
+}

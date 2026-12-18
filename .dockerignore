@@ -1,0 +1,7 @@
+# Білий список: .env, data/ і logs/ ніколи не мають потрапити в образ.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!src
+!scripts

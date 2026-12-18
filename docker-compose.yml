@@ -1,0 +1,47 @@
+# Запускає хук deploy/post-receive. Образ збирається ним же: telegram-mcp:<sha>,
+# а тег current вказує на версію, що працює.
+name: telegram-mcp
+
+services:
+  telegram-mcp:
+    image: telegram-mcp:current
+    build: .
+    container_name: telegram-mcp
+    hostname: telegram-mcp
+    restart: unless-stopped
+    init: true
+    # Назовні порт не видно: лише 127.0.0.1, далі nginx.
+    ports:
+      - '127.0.0.1:6030:6030'
+    environment:
+      # Сильніші за .env: node --env-file не перезаписує вже задані змінні.
+      HOST: 0.0.0.0
+      PORT: '6030'
+      OAUTH_DATA_DIR: /data
+      LOG_FILE: /logs/out.jsonl
+    volumes:
+      # Файлом, а не через env_file: compose підставляє $ у значеннях і зіпсував би паролі,
+      # а секрети було б видно в docker inspect.
+      - ./.env:/run/telegram-mcp.env:ro
+      - ./data:/data
+      - ./logs:/logs
+    # Ізоляція: код лише для читання, жодних привілеїв.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 400m
+    pids_limit: 200
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:6030/healthz']
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'

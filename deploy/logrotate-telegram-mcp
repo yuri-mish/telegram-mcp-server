@@ -1,0 +1,21 @@
+# /etc/logrotate.d/telegram-mcp
+#
+# Страховка на випадок, якщо модуль pm2-logrotate зупиниться.
+# Поріг навмисно вищий (50M проти 10M у pm2-logrotate), тож у нормальному режимі
+# цей конфіг не спрацьовує і дублікатів архівів не створює.
+#
+# copytruncate — бо файл відкритий процесом у контейнері, а сигналу на
+# перевідкриття логу він не має.
+
+/home/deploy/telegram-mcp/logs/out.jsonl
+/home/deploy/telegram-mcp/logs/err.log
+{
+    su deploy deploy
+    size 50M
+    rotate 7
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}

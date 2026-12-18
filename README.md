@@ -4,7 +4,7 @@
 (динамічна реєстрація клієнта + PKCE). Призначений для підключення як власний конектор у claude.ai.
 
 **Щоб поставити собі, потрібні лише найпростіший VPS (від 1 ГБ пам'яті) і домен або піддомен, що на нього вказує.**
-Решту — Docker, HTTPS, підключення до claude.ai — покроково описано в розділі [«Встановлення на новий сервер»](#встановлення-на-новий-сервер).
+Встановлюється однією командою — див. розділ [«Встановлення на новий сервер»](#встановлення-на-новий-сервер).
 
 ## Що вміє
 
@@ -154,165 +154,31 @@ npm run dev                     # http://localhost:6030, автоперезап�
 
 ## Встановлення на новий сервер
 
-Покроково, від чистого сервера до підключеного конектора. Приклади — для Ubuntu 22.04 / 24.04,
-усі команди виконуються на сервері.
+Що потрібно:
 
-**У налаштуваннях домен вписується лише один раз — у `.env`, рядок `PUBLIC_URL`.** Але він має
-збігатися всюди, де потрібен. Приклад: ви вибрали домен `tg.example.org`:
-
-| Де | Що там має бути | Хто це робить |
-| --- | --- | --- |
-| `.env` на сервері | `PUBLIC_URL=https://tg.example.org` | ви (або `install.sh` спитає) |
-| сертифікат HTTPS і nginx | на `tg.example.org` | команди беруть домен із `.env` самі |
-| claude.ai → Add custom connector | `https://tg.example.org/mcp` | ви, після встановлення |
-
-Якщо десь стоїть інший домен — не видасться сертифікат або claude.ai не зможе увійти.
+- найпростіший VPS з Ubuntu 22.04 / 24.04, від 1 ГБ пам'яті;
+- домен або піддомен, що вказує на IP цього сервера;
+- `api_id` і `api_hash` Telegram: https://my.telegram.org → *API development tools* → створити застосунок (назва будь-яка);
+- телефон з цим акаунтом Telegram — на нього прийде код входу.
 
 > **Важливо.** Сервер працює під повноцінною сесією вашого акаунта Telegram. Хто має доступ
-> до `.env` або знає пароль входу, той читає ваші чати (а з увімкненим надсиланням — пише від вашого імені).
-> Ставте його лише на сервер, яким керуєте самі.
+> до сервера або знає пароль входу конектора, той читає ваші чати (а з увімкненим надсиланням — пише
+> від вашого імені). Ставте його лише на сервер, яким керуєте самі.
 
-### Одною командою
-
-Перед запуском потрібні лише дві речі: A-запис домену вказує на IP сервера і ви увійшли
-на сервер під звичайним користувачем, не root (див. крок 1 нижче). Далі:
+Увійдіть на сервер під звичайним користувачем (не root — якщо є лише root, скрипт підкаже, що робити)
+і запустіть:
 
 ```bash
 bash <(curl -fsSL https://github.com/yuri-mish/telegram-mcp-server/raw/main/install.sh)
 ```
 
-Скрипт спитає домен, `api_id` / `api_hash` Telegram і код входу, а решту зробить сам: Docker, nginx, сертифікат HTTPS, збірка,
-вхід у Telegram, запуск, ротація логів. Наприкінці покаже адресу конектора і пароль для входу.
-Повторний запуск тієї ж команди оновлює сервер до свіжої версії; налаштування не губляться.
+Скрипт спитає домен, `api_id` / `api_hash` і код входу в Telegram, а решту зробить сам. Наприкінці покаже адресу конектора й пароль —
+їх вписати в claude.ai: **Settings → Connectors → Add custom connector**.
 
-Нижче — те саме вручну, крок за кроком.
+Повторний запуск тієї ж команди оновлює сервер до свіжої версії; налаштування зберігаються.
 
-### Що знадобиться
-
-- сервер із публічною IP-адресою, від 1 ГБ пам'яті;
-- домен або піддомен (як він пов'язаний із сервером — нижче);
-- `api_id` і `api_hash`: https://my.telegram.org → *API development tools* → створити застосунок
-  (назва і опис — будь-які);
-- телефон з акаунтом Telegram — на нього прийде код входу.
-
-### 1. Звичайний користувач (не root)
-
-Усе робіть під звичайним користувачем, а не під root, інакше контейнер не зможе читати
-налаштування і писати логи. Перевірка — команда `id -u` має показати `1000`.
-
-Якщо показує `0` (ви під root — так буває на новому VPS), створіть користувача й перейдіть під нього:
-
-```bash
-adduser mcp              # придумати пароль, решту питань можна пропустити Enter
-usermod -aG sudo mcp
-su - mcp
-```
-
-### 2. Docker, nginx, certbot
-
-```bash
-curl -fsSL https://get.docker.com | sudo sh
-sudo usermod -aG docker "$USER"            # далі вийти з сервера й увійти знову
-sudo apt install -y git nginx certbot python3-certbot-nginx
-sudo ufw allow 'Nginx Full'                # лише якщо ufw увімкнено
-```
-
-### 3. Код і `.env`
-
-```bash
-git clone https://github.com/yuri-mish/telegram-mcp-server.git ~/telegram-mcp
-cd ~/telegram-mcp
-mkdir -p data logs
-cp .env.example .env
-chmod 600 .env
-nano .env
-```
-
-У `.env` заповнити:
-
-| Змінна | Що вписати |
-| --- | --- |
-| `PUBLIC_URL` | `https://` і ваш домен, напр. `https://tg.example.org`, без `/` у кінці |
-| `OAUTH_PASSWORD` | пароль для підключення конектора, від 12 символів. Згенерувати: `openssl rand -base64 18` |
-| `TELEGRAM_SEND_ENABLED` | `true`, якщо Claude має надсилати повідомлення; `false` — лише читання |
-
-`HOST`, `PORT`, `OAUTH_DATA_DIR` і `LOG_FILE` не чіпати: у контейнері їх задає `docker-compose.yml`.
-`TELEGRAM_API_ID`, `TELEGRAM_API_HASH` і `TELEGRAM_SESSION` заповнить наступний крок.
-
-### 4. Збірка і вхід у Telegram
-
-```bash
-docker compose --env-file /dev/null build
-bash deploy/setup-telegram.sh
-```
-
-Скрипт спитає `api_id`, `api_hash` (вводиться приховано), номер телефону у форматі `+380...`,
-код із Telegram і пароль двоетапної перевірки, якщо він увімкнений. Результат — рядок сесії
-в `.env`; на екран і в історію терміналу він не потрапляє.
-
-Ключ `--env-file /dev/null` потрібен у **кожній** команді `docker compose`: без нього compose
-сам читає `.env`, підставляє значення зі знаком `$` і друкує їхні уривки.
-
-### 5. Запуск
-
-```bash
-docker compose --env-file /dev/null up -d
-curl -s http://127.0.0.1:6030/healthz      # {"ok":true,"service":"telegram-mcp",...}
-docker logs telegram-mcp --tail 20         # має бути telegram.connect без "level":"error"
-```
-
-Контейнер сам піднімається після збою і після перезавантаження сервера.
-
-### 6. HTTPS
-
-```bash
-cd ~/telegram-mcp
-DOMAIN=$(sed -n 's#^PUBLIC_URL=https://##p' .env)    # домен із .env
-echo "$DOMAIN"                                    # перевірка: має бути ваш домен
-sudo certbot certonly --nginx -d "$DOMAIN"
-sed "s/tg.example.com/$DOMAIN/g" deploy/nginx-tg.example.com.conf \
-  | sudo tee "/etc/nginx/sites-available/$DOMAIN" >/dev/null
-sudo ln -s "/etc/nginx/sites-available/$DOMAIN" /etc/nginx/sites-enabled/
-sudo nginx -t && sudo systemctl reload nginx
-curl -s "https://$DOMAIN/healthz"
-```
-
-Сертифікат certbot продовжує сам. Порт 6030 назовні не відкритий — лише через nginx.
-
-### 7. Підключення в claude.ai
-
-1. **Settings → Connectors → Add custom connector**, URL — ваш `PUBLIC_URL` з `/mcp` у кінці, напр. `https://tg.example.org/mcp`.
-2. Відкриється сторінка входу: пароль з `OAUTH_PASSWORD`.
-3. Галочка «Дозволити також надсилати повідомлення від мого імені» видно лише при
-   `TELEGRAM_SEND_ENABLED=true`. Без неї конектор тільки читає.
-4. Радимо в налаштуваннях конектора для інструментів надсилання поставити «Always ask» —
-   тоді Claude питатиме дозволу перед кожним повідомленням.
-
-### 8. Ротація логів (необов'язково)
-
-Журнал `docker logs` обмежений сам, а `logs/out.jsonl` росте. Щоб він не займав диск:
-
-```bash
-sed -e "s#/home/deploy/telegram-mcp#$HOME/telegram-mcp#g" -e "s/su deploy deploy/su $USER $USER/" \
-  deploy/logrotate-telegram-mcp | sudo tee /etc/logrotate.d/telegram-mcp >/dev/null
-sudo logrotate -d /etc/logrotate.d/telegram-mcp     # перевірка без змін
-```
-
-### Надсилання файлів
-
-`send_file` бере файли лише з файлового сховища за адресою `TELEGRAM_FILE_STORE_URL` — це окремий
-сервіс (file-api), у цей репозиторій він не входить. Без нього `send_file` відповідатиме помилкою,
-а читання і `send_message` працюють як звичайно.
-
-### Оновлення
-
-```bash
-cd ~/telegram-mcp
-git pull
-docker compose --env-file /dev/null up -d --build
-```
-
-`.env`, `data/` (входи конектора) і `logs/` при оновленні не змінюються — перепідключати нічого не треба.
+`send_file` працює лише з окремим файловим сховищем (file-api), яке до цього репозиторію не входить.
+Без нього читання і `send_message` працюють, а `send_file` відповідає помилкою.
 
 ## Автоматичний деплой через `git push`
 
@@ -323,7 +189,7 @@ docker compose --env-file /dev/null up -d --build
 npm run deploy        # typecheck -> git push deploy main
 ```
 
-Налаштувати таке на своєму сервері (після кроків вище):
+Налаштувати таке на своєму сервері (після встановлення):
 
 ```bash
 # на сервері

@@ -62,7 +62,7 @@
 ## Логування
 
 Один рядок JSON на подію, у stdout і, якщо задано `LOG_FILE`, у файл. На сервері це
-`/home/deploy/telegram-mcp/logs/out.jsonl`: журнал `docker logs` зникає при кожному оновленні контейнера, файл — ні.
+`~/telegram-mcp/logs/out.jsonl`: журнал `docker logs` зникає при кожному оновленні контейнера, файл — ні.
 
 Стабільні поля: `time` (ISO 8601), `level` (текст), `msg`, `module`, `service`, `version`, `commit`, `env`, `pid`, `host`.
 
@@ -169,6 +169,21 @@ npm run dev                     # http://localhost:6030, автоперезап�
 > **Важливо.** Сервер працює під повноцінною сесією вашого акаунта Telegram. Хто має доступ
 > до `.env` або знає пароль входу, той читає ваші чати (а з увімкненим надсиланням — пише від вашого імені).
 > Ставте його лише на сервер, яким керуєте самі.
+
+### Одною командою
+
+Перед запуском потрібні лише дві речі: A-запис домену вказує на IP сервера і ви увійшли
+на сервер під звичайним користувачем, не root (див. крок 1 нижче). Далі:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/yuri-mish/telegram-mcp-server/main/install.sh)
+```
+
+Скрипт спитає домен, `api_id` / `api_hash` Telegram і код входу, а решту зробить сам: Docker, nginx, сертифікат HTTPS, збірка,
+вхід у Telegram, запуск, ротація логів. Наприкінці покаже адресу конектора і пароль для входу.
+Повторний запуск тієї ж команди оновлює сервер до свіжої версії; налаштування не губляться.
+
+Нижче — те саме вручну, крок за кроком.
 
 ### Що знадобиться
 
@@ -300,7 +315,7 @@ docker compose --env-file /dev/null up -d --build
 ## Автоматичний деплой через `git push`
 
 Так оновлюється сервер автора; для власного сервера — необов'язково. Деплой — звичайний `git push`.
-На сервері стоїть bare-репозиторій `/home/deploy/repos/telegram-mcp.git` із хуком `post-receive`:
+На сервері стоїть bare-репозиторій `~/repos/telegram-mcp.git` із хуком `post-receive`:
 
 ```bash
 npm run deploy        # typecheck -> git push deploy main
@@ -318,7 +333,7 @@ nano ~/repos/telegram-mcp.git/hooks/post-receive     # GIT_REPO, WORK і HEALTH_
 git remote add deploy <користувач>@<сервер>:repos/telegram-mcp.git
 ```
 
-Хук викладає код у `/home/deploy/telegram-mcp`, збирає образ `telegram-mcp:<sha>`, замінює контейнер
+Хук викладає код у `~/telegram-mcp`, збирає образ `telegram-mcp:<sha>`, замінює контейнер
 і перевіряє `/healthz`. Якщо перевірка не проходить — **автоматично повертається
 на попередній комміт**; його образ зберігається, тож перезбирати нічого не треба.
 Поточна розгорнута версія лежить у `.deployed-sha`.
@@ -333,7 +348,7 @@ git remote add deploy <користувач>@<сервер>:repos/telegram-mcp.g
 Сам хук пушем не оновлюється — після зміни `deploy/post-receive` його треба скопіювати:
 
 ```bash
-scp deploy/post-receive example.com:/home/deploy/repos/telegram-mcp.git/hooks/post-receive
+scp deploy/post-receive <сервер>:repos/telegram-mcp.git/hooks/post-receive
 ```
 
 Корисне:

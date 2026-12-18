@@ -178,7 +178,7 @@ npm run dev                     # http://localhost:6030, автоперезап�
 на сервер під звичайним користувачем, не root (див. крок 1 нижче). Далі:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/yuri-mish/telegram-mcp-server/main/install.sh)
+bash <(curl -fsSL https://github.com/yuri-mish/telegram-mcp-server/raw/main/install.sh)
 ```
 
 Скрипт спитає домен, `api_id` / `api_hash` Telegram і код входу, а решту зробить сам: Docker, nginx, сертифікат HTTPS, збірка,

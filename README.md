@@ -194,7 +194,7 @@ sudo ufw allow 'Nginx Full'                # лише якщо ufw увімкн�
 ### 3. Код і `.env`
 
 ```bash
-git clone <адреса цього репозиторію> ~/telegram-mcp
+git clone https://github.com/yuri-mish/telegram-mcp-server.git ~/telegram-mcp
 cd ~/telegram-mcp
 mkdir -p data logs
 cp .env.example .env

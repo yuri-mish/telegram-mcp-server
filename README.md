@@ -225,9 +225,6 @@ npm run server:logs      # логи наживо
 npm run server:restart   # перезапуск без деплою
 ```
 
-Перше встановлення з нуля — див. `deploy/`: конфіг nginx, logrotate і
-`setup-telegram.sh` для входу в Telegram.
-
 ## Примітка про GramJS
 
 Пакет `telegram` (GramJS) переведено в архів; розробка триває у сумісному форку `teleproto`.

@@ -155,7 +155,16 @@ npm run dev                     # http://localhost:6030, автоперезап�
 ## Встановлення на новий сервер
 
 Покроково, від чистого сервера до підключеного конектора. Приклади — для Ubuntu 22.04 / 24.04,
-усі команди виконуються на сервері. Замість `tg.example.org` підставте свій домен.
+усі команди виконуються на сервері.
+
+**У налаштуваннях домен вписується лише один раз — у `.env`, рядок `PUBLIC_URL`.** Він має збігатися всюди, де потрібен:
+
+1. **DNS** — A-запис домену вказує на IP сервера. Без цього не видасться сертифікат HTTPS.
+2. **`.env`** — `PUBLIC_URL`. За цією адресою сервер представляється claude.ai під час входу.
+3. **HTTPS** — сертифікат і nginx; команди нижче беруть домен із `.env` самі.
+4. **claude.ai** — адреса конектора: той самий `PUBLIC_URL` плюс `/mcp`.
+
+У прикладах домен — `tg.example.org`.
 
 > **Важливо.** Сервер працює під повноцінною сесією вашого акаунта Telegram. Хто має доступ
 > до `.env` або знає пароль входу, той читає ваші чати (а з увімкненим надсиланням — пише від вашого імені).
@@ -164,7 +173,7 @@ npm run dev                     # http://localhost:6030, автоперезап�
 ### Що знадобиться
 
 - сервер із публічною IP-адресою, від 1 ГБ пам'яті;
-- домен або піддомен, A-запис якого вказує на IP сервера;
+- домен або піддомен (як він пов'язаний із сервером — нижче);
 - `api_id` і `api_hash`: https://my.telegram.org → *API development tools* → створити застосунок
   (назва і опис — будь-які);
 - телефон з акаунтом Telegram — на нього прийде код входу.
@@ -206,7 +215,7 @@ nano .env
 
 | Змінна | Що вписати |
 | --- | --- |
-| `PUBLIC_URL` | `https://tg.example.org` — ваш домен, без `/` у кінці |
+| `PUBLIC_URL` | `https://` і ваш домен, напр. `https://tg.example.org`, без `/` у кінці |
 | `OAUTH_PASSWORD` | пароль для підключення конектора, від 12 символів. Згенерувати: `openssl rand -base64 18` |
 | `TELEGRAM_SEND_ENABLED` | `true`, якщо Claude має надсилати повідомлення; `false` — лише читання |
 
@@ -240,7 +249,9 @@ docker logs telegram-mcp --tail 20         # має бути telegram.connect б
 ### 6. HTTPS
 
 ```bash
-DOMAIN=tg.example.org
+cd ~/telegram-mcp
+DOMAIN=$(sed -n 's#^PUBLIC_URL=https://##p' .env)    # домен із .env
+echo "$DOMAIN"                                    # перевірка: має бути ваш домен
 sudo certbot certonly --nginx -d "$DOMAIN"
 sed "s/tg.example.com/$DOMAIN/g" deploy/nginx-tg.example.com.conf \
   | sudo tee "/etc/nginx/sites-available/$DOMAIN" >/dev/null
@@ -253,7 +264,7 @@ curl -s "https://$DOMAIN/healthz"
 
 ### 7. Підключення в claude.ai
 
-1. **Settings → Connectors → Add custom connector**, URL `https://tg.example.org/mcp` — саме з `/mcp` у кінці.
+1. **Settings → Connectors → Add custom connector**, URL — ваш `PUBLIC_URL` з `/mcp` у кінці, напр. `https://tg.example.org/mcp`.
 2. Відкриється сторінка входу: пароль з `OAUTH_PASSWORD`.
 3. Галочка «Дозволити також надсилати повідомлення від мого імені» видно лише при
    `TELEGRAM_SEND_ENABLED=true`. Без неї конектор тільки читає.

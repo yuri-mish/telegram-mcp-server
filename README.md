@@ -169,7 +169,20 @@ npm run dev                     # http://localhost:6030, автоперезап�
   (назва і опис — будь-які);
 - телефон з акаунтом Telegram — на нього прийде код входу.
 
-### 1. Docker, nginx, certbot
+### 1. Звичайний користувач (не root)
+
+Усе робіть під звичайним користувачем, а не під root, інакше контейнер не зможе читати
+налаштування і писати логи. Перевірка — команда `id -u` має показати `1000`.
+
+Якщо показує `0` (ви під root — так буває на новому VPS), створіть користувача й перейдіть під нього:
+
+```bash
+adduser mcp              # придумати пароль, решту питань можна пропустити Enter
+usermod -aG sudo mcp
+su - mcp
+```
+
+### 2. Docker, nginx, certbot
 
 ```bash
 curl -fsSL https://get.docker.com | sudo sh
@@ -178,11 +191,7 @@ sudo apt install -y git nginx certbot python3-certbot-nginx
 sudo ufw allow 'Nginx Full'                # лише якщо ufw увімкнено
 ```
 
-Контейнер працює від користувача з uid 1000 і пише в теки `data/` і `logs/` поруч із кодом.
-Тому працюйте на сервері під користувачем, у якого теж uid 1000: перевірка — `id -u`.
-На Ubuntu це зазвичай перший створений користувач; хто це, покаже `getent passwd 1000`.
-
-### 2. Код і `.env`
+### 3. Код і `.env`
 
 ```bash
 git clone <адреса цього репозиторію> ~/telegram-mcp
@@ -204,7 +213,7 @@ nano .env
 `HOST`, `PORT`, `OAUTH_DATA_DIR` і `LOG_FILE` не чіпати: у контейнері їх задає `docker-compose.yml`.
 `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` і `TELEGRAM_SESSION` заповнить наступний крок.
 
-### 3. Збірка і вхід у Telegram
+### 4. Збірка і вхід у Telegram
 
 ```bash
 docker compose --env-file /dev/null build
@@ -218,7 +227,7 @@ bash deploy/setup-telegram.sh
 Ключ `--env-file /dev/null` потрібен у **кожній** команді `docker compose`: без нього compose
 сам читає `.env`, підставляє значення зі знаком `$` і друкує їхні уривки.
 
-### 4. Запуск
+### 5. Запуск
 
 ```bash
 docker compose --env-file /dev/null up -d
@@ -228,7 +237,7 @@ docker logs telegram-mcp --tail 20         # має бути telegram.connect б
 
 Контейнер сам піднімається після збою і після перезавантаження сервера.
 
-### 5. HTTPS
+### 6. HTTPS
 
 ```bash
 DOMAIN=tg.example.org
@@ -242,7 +251,7 @@ curl -s "https://$DOMAIN/healthz"
 
 Сертифікат certbot продовжує сам. Порт 6030 назовні не відкритий — лише через nginx.
 
-### 6. Підключення в claude.ai
+### 7. Підключення в claude.ai
 
 1. **Settings → Connectors → Add custom connector**, URL `https://tg.example.org/mcp` — саме з `/mcp` у кінці.
 2. Відкриється сторінка входу: пароль з `OAUTH_PASSWORD`.
@@ -251,7 +260,7 @@ curl -s "https://$DOMAIN/healthz"
 4. Радимо в налаштуваннях конектора для інструментів надсилання поставити «Always ask» —
    тоді Claude питатиме дозволу перед кожним повідомленням.
 
-### 7. Ротація логів (необов'язково)
+### 8. Ротація логів (необов'язково)
 
 Журнал `docker logs` обмежений сам, а `logs/out.jsonl` росте. Щоб він не займав диск:
 

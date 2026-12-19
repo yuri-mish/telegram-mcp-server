@@ -291,6 +291,8 @@ export function registerTools(server: McpServer, config: Config, canSend: boolea
         '(Claude Code, Claude Desktop, пісочниця з доступом до інтернету). Повертає upload_url і file_id. Далі: ' +
         "1) залийте файл: curl -sS --fail -T '<шлях до файлу>' '<upload_url>' (метод PUT, посилання одноразове, діє годину, " +
         `до ${config.TELEGRAM_FILE_MAX_MB} МБ); 2) викличте send_file з file_id. Файл лежить у сховищі добу, потім видаляється. ` +
+        'Також повертає download_url — посилання на читання файлу (діє добу, запрацює після заливки), ' +
+        'його можна дати власнику, якщо він просить посилання на файл. ' +
         'Вкладення з чату claude.ai без доступу до файлу на диску так не передати. upload_url нікому не показуйте.',
       inputSchema: {
         file_name: z
@@ -315,6 +317,9 @@ export function registerTools(server: McpServer, config: Config, canSend: boolea
         method: 'PUT',
         max_bytes: prepared.maxBytes,
         upload_expires_at: prepared.uploadExpiresAt,
+        ...(prepared.downloadUrl
+          ? { download_url: prepared.downloadUrl, download_expires_at: prepared.downloadExpiresAt }
+          : {}),
         next: "curl -sS --fail -T '<шлях до файлу>' '<upload_url>', потім send_file з file_id"
       };
     })

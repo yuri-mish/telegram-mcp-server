@@ -197,9 +197,9 @@ const CHAT_NOT_FOUND_RPC: ReadonlySet<string> = new Set([
 /** Так GramJS повідомляє, що username ні на кого не вказує (users.js, getInputEntity). */
 const NO_USER_WITH_USERNAME = /^No user has ".*" as username$/;
 
-function chatNotFound(chat: string, cause?: unknown): ExpectedError {
+function chatNotFound(chat: string, cause?: unknown, message?: string): ExpectedError {
   return new ExpectedError(
-    `Чат "${chat}" не знайдено. Передайте @username, числовий id або точну назву з list_dialogs.`,
+    message ?? `Чат "${chat}" не знайдено. Передайте @username, числовий id або точну назву з list_dialogs.`,
     'chat_not_found',
     cause === undefined ? undefined : { cause }
   );
@@ -209,12 +209,15 @@ function chatNotFound(chat: string, cause?: unknown): ExpectedError {
  * Помилку пошуку чату в GramJS перетворює на ExpectedError chat_not_found, якщо вона означає
  * «не знайдено / недоступно». Решту (мережа, FLOOD_WAIT, неочікуване) повертає як є — це збій.
  */
-export function asChatNotFound(err: unknown, chat: string): unknown {
+export function asChatNotFound(err: unknown, chat: string, message?: string): unknown {
   const rpc = (err as { errorMessage?: unknown } | undefined)?.errorMessage;
-  if (typeof rpc === 'string' && CHAT_NOT_FOUND_RPC.has(rpc)) return chatNotFound(chat, err);
-  if (err instanceof Error && NO_USER_WITH_USERNAME.test(err.message)) return chatNotFound(chat, err);
+  if (typeof rpc === 'string' && CHAT_NOT_FOUND_RPC.has(rpc)) return chatNotFound(chat, err, message);
+  if (err instanceof Error && NO_USER_WITH_USERNAME.test(err.message)) return chatNotFound(chat, err, message);
   return err;
 }
+
+/** Для надсилання: без назви чату (текст помилки потрапляє в лог) і з тим, що нічого не пішло. */
+export const RECIPIENT_NOT_FOUND = 'Чат із таким @username не знайдено. Нічого не надіслано; звірте з list_dialogs.';
 
 async function resolveChat(config: Config, chat: string): Promise<Api.TypeEntityLike> {
   const client = await getClient(config);
@@ -372,7 +375,13 @@ function sameName(a: string, b: string): boolean {
 async function resolveRecipient(config: Config, chat: string, recipient: string): Promise<Api.TypeEntityLike> {
   const client = await getClient(config);
   if (chat.startsWith('@')) {
-    const entity = await client.getEntity(chat);
+    let entity: Api.TypeEntityLike;
+    try {
+      entity = await client.getEntity(chat);
+    } catch (err) {
+      // Інші помилки GramJS (мережа, FLOOD_WAIT) лишаються error.
+      throw asChatNotFound(err, chat, RECIPIENT_NOT_FOUND);
+    }
     if (sameName(recipient, entityTitle(entity)) || sameName(recipient, chat)) return entity;
     throw new ExpectedError('Назва отримувача не збігається з чатом. Нічого не надіслано; звірте з list_dialogs.', 'recipient_mismatch');
   }

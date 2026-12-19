@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Config } from '../config.js';
 import { ExpectedError } from '../errors.js';
 import { getLogger, withOperation } from '../logging/logger.js';
@@ -148,7 +149,13 @@ export interface PreparedUpload {
   uploadExpiresAt: string;
   /** До коли сховище тримає файл (TTL бакета), якщо воно це повідомило. */
   storedUntil?: string;
+  /** Посилання на читання; до заливки відповідає 404. Сховище до 1.0.9 його не видає. */
+  downloadUrl?: string;
+  downloadExpiresAt?: string;
 }
+
+/** Посилання на читання живе стільки ж, скільки файл у бакеті telegram (добу). */
+const STORED_LINK_TTL_SEC = 86_400;
 
 /**
  * Заводить у бакеті сервера порожній файл і повертає одноразове посилання для PUT.
@@ -162,7 +169,9 @@ export async function prepareUpload(config: Config, fileName: string, opts: { ma
       bucket: config.TELEGRAM_FILE_STORE_BUCKET,
       originalName: name,
       ttlSeconds,
-      maxBytes: opts.maxBytes ?? config.TELEGRAM_FILE_MAX_MB * 1024 * 1024
+      maxBytes: opts.maxBytes ?? config.TELEGRAM_FILE_MAX_MB * 1024 * 1024,
+      // посилання на читання одразу — без окремого /sign після заливки
+      download: { ttlSeconds: STORED_LINK_TTL_SEC }
     });
     // Лишається error: бакет мав би існувати, а квоту й розмір сховище перевіряє вже на PUT.
     if (status !== 201 || typeof data.id !== 'string' || typeof data.uploadUrl !== 'string') {
@@ -175,7 +184,10 @@ export async function prepareUpload(config: Config, fileName: string, opts: { ma
       uploadUrl: data.uploadUrl,
       maxBytes: Number(data.maxBytes ?? 0),
       uploadExpiresAt: new Date(Date.now() + ttlSeconds * 1000).toISOString(),
-      ...(typeof data.expiresAt === 'string' ? { storedUntil: data.expiresAt } : {})
+      ...(typeof data.expiresAt === 'string' ? { storedUntil: data.expiresAt } : {}),
+      ...(typeof data.downloadUrl === 'string' && typeof data.downloadExpiresAt === 'string'
+        ? { downloadUrl: data.downloadUrl, downloadExpiresAt: data.downloadExpiresAt }
+        : {})
     };
   });
 }
@@ -230,30 +242,31 @@ export interface StoredFile {
   storedUntil?: string;
 }
 
-/** Посилання на читання живе стільки ж, скільки файл у бакеті telegram (добу). */
-const STORED_LINK_TTL_SEC = 86_400;
-
 /**
- * Кладе байти, отримані сервером (вкладення з Telegram), у бакет сервера тим самим шляхом,
- * що й prepare_upload, тільки PUT робить сам сервер. Повертає file_id і посилання на читання.
+ * Кладе байти, отримані сервером (вкладення з Telegram), у бакет сервера одним запитом:
+ * сховище створює файл, приймає байти й одразу повертає file_id і посилання на читання.
  * У логах — розмір, тип, file_id і відбиток посилання; ім'я файлу й посилання не пишуться.
  */
 export async function storeFile(config: Config, fileName: string, mime: string, buffer: Buffer): Promise<StoredFile> {
   const store = storeUrl(config);
   return withOperation(log, 'files.store', { bucket: config.TELEGRAM_FILE_STORE_BUCKET, bytes: buffer.length, mime }, async (l) => {
-    const prepared = await prepareUpload(config, fileName, { maxBytes: buffer.length });
-    // upload_url видає сховище; байти власника не підуть нікуди, крім нього.
-    if (new URL(prepared.uploadUrl).origin !== store.origin) {
-      l.warn({ uploadFp: fingerprint(prepared.uploadUrl) }, 'upload url points outside the file store');
-      throw new Error('Сховище повернуло посилання на іншу адресу. Файл не збережено.');
-    }
+    if (!config.TELEGRAM_FILE_STORE_KEY) throw new Error('Завантаження у сховище не налаштоване на сервері.');
+    const url = new URL(`/v1/buckets/${encodeURIComponent(config.TELEGRAM_FILE_STORE_BUCKET)}/upload`, store);
+    url.searchParams.set('name', safeName(fileName));
+    url.searchParams.set('link', String(STORED_LINK_TTL_SEC));
 
     let response: Response;
     try {
-      response = await fetch(prepared.uploadUrl, {
+      response = await fetch(url, {
         method: 'PUT',
         redirect: 'error',
-        headers: { ...traceHeaders(), 'content-type': mime },
+        headers: {
+          ...traceHeaders(),
+          authorization: `Bearer ${config.TELEGRAM_FILE_STORE_KEY}`,
+          'content-type': mime,
+          // повтор того самого запиту (обрив після заливки) не створить другий файл
+          'idempotency-key': `tg-${randomUUID()}`
+        },
         body: new Uint8Array(buffer),
         signal: AbortSignal.timeout(config.TELEGRAM_TIMEOUT_MS * 2)
       });
@@ -261,21 +274,30 @@ export async function storeFile(config: Config, fileName: string, mime: string, 
       l.warn({ err }, 'file store unreachable');
       throw new Error('Не вдалося залити файл у сховище. Спробуйте пізніше.');
     }
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
     if (response.status === 413) {
-      const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
       throw data.code === 'quota_exceeded'
         ? new ExpectedError('У сховищі вичерпано квоту бакета.', 'quota_exceeded')
         : new ExpectedError('Файл завеликий для сховища.', 'too_large');
     }
-    if (response.status !== 201 && response.status !== 200) {
-      l.warn({ status: response.status }, 'file store refused upload');
-      throw new Error(`Сховище не прийняло файл (${response.status}).`);
+    if (
+      (response.status !== 201 && response.status !== 200) ||
+      typeof data.id !== 'string' ||
+      typeof data.url !== 'string' ||
+      typeof data.urlExpiresAt !== 'string'
+    ) {
+      l.warn({ status: response.status, code: data.code }, 'file store refused upload');
+      throw new Error(`Сховище не прийняло файл (${response.status}${data.code ? `, ${String(data.code)}` : ''}).`);
+    }
+    // посилання видає сховище; на іншу адресу байти власника нікого не поведуть
+    if (new URL(data.url).origin !== store.origin) {
+      l.warn({ linkFp: fingerprint(data.url) }, 'download url points outside the file store');
+      throw new Error('Сховище повернуло посилання на іншу адресу.');
     }
 
-    const link = await signDownload(config, prepared.fileId, STORED_LINK_TTL_SEC);
-    l.info({ fileId: prepared.fileId, linkFp: fingerprint(link.url) }, 'file stored');
-    const stored: StoredFile = { fileId: prepared.fileId, url: link.url, urlExpiresAt: link.expiresAt };
-    if (prepared.storedUntil) stored.storedUntil = prepared.storedUntil;
+    l.info({ fileId: data.id, linkFp: fingerprint(data.url) }, 'file stored');
+    const stored: StoredFile = { fileId: data.id, url: data.url, urlExpiresAt: data.urlExpiresAt };
+    if (typeof data.storedUntil === 'string') stored.storedUntil = data.storedUntil;
     return stored;
   });
 }

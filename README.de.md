@@ -17,6 +17,7 @@ Die Installation ist ein einziger Befehl — siehe [Installation auf einem neuen
 | `list_dialogs` | Chats, neueste zuerst; Filter: Ordner, Typ, Namensteil, Archiv. |
 | `get_messages` | Verlauf eines Chats, Blättern über `before_id`. |
 | `search_messages` | Suche in allen Chats oder in einem. |
+| `get_media` | Anhang einer Nachricht: Fotos und kleine Bilder als Bild, alles andere als Link auf eine Datei im Speicher. Auch `get_messages` beschreibt Anhänge (`mediaInfo`). |
 | `send_message` | Text senden (auch als Antwort). Standardmäßig aus. |
 | `send_file`, `prepare_upload` | Foto oder Datei senden. Benötigt den Dateispeicher [file-api](https://github.com/yuri-mish/file-api-server) — siehe unten. |
 
@@ -59,6 +60,19 @@ Anbinden, sobald file-api läuft:
    ```
    Nur mit der Adresse funktionieren „Teilen“-Links; der Schlüssel ergänzt `prepare_upload`.
 3. Den Connector in claude.ai neu verbinden — `send_file` und `prepare_upload` erscheinen.
+
+### Anhänge (`get_media`)
+
+`get_messages` und `search_messages` beschreiben Anhänge im Feld `mediaInfo`: Art (`photo`, `document`, `video`,
+`voice`, `sticker`, `gif`…), MIME-Typ, Größe, Dateiname, Dauer und bei Alben eine gemeinsame `groupedId`. Die Datei
+selbst liefert `get_media`:
+
+- ein Foto als Bild, mit höchstens 1280 px an der längeren Seite;
+- ein Bilddokument (JPEG, PNG, WebP) bis `TELEGRAM_MEDIA_INLINE_MAX_BYTES` (standardmäßig 1,5 MB) als Bild, ein größeres als Vorschau;
+- alles andere und alles mit `as_link: true` legt der Server in den Speicher-Bucket (denselben wie `prepare_upload`;
+  Dateien bleiben einen Tag) und gibt `file_id` und einen signierten Link zurück. Benötigt `TELEGRAM_FILE_STORE_URL` und `TELEGRAM_FILE_STORE_KEY`.
+
+Dateien über `TELEGRAM_MEDIA_MAX_BYTES` (standardmäßig 20 MB) lädt der Server nicht herunter.
 
 ## Protokollierung
 

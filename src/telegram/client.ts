@@ -24,7 +24,12 @@ const READ_REQUESTS: readonly string[] = [
   'users.GetUsers',
   // Службові запити самого GramJS: стан з'єднання та конфігурація дата-центрів.
   'updates.GetState',
-  'help.GetConfig'
+  'help.GetConfig',
+  // get_media. Частини файлу GramJS бере через invokeWithSender, повз цю перевірку, але
+  // якщо файл лежить в іншому дата-центрі, перед тим він через invoke експортує туди
+  // авторизацію цієї ж сесії. Без цього запиту вкладення з чужого DC не завантажились би.
+  'upload.GetFile',
+  'auth.ExportAuthorization'
 ];
 // Частини файлу GramJS вивантажує через sender.send напряму, повз invoke, тож
 // upload.SaveFilePart сюди не потрапляє: він лише кладе байти і нічого не надсилає.

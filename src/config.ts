@@ -39,6 +39,10 @@ const schema = z.object({
   TELEGRAM_FILE_STORE_KEY: z.string().min(20).optional(),
   /** Бакет file-api, куди prepare_upload кладе файли (свій, з коротким терміном життя). */
   TELEGRAM_FILE_STORE_BUCKET: z.string().default('telegram'),
+  /** get_media: картинку до цього розміру (байти) віддаємо вмістом, більшу — прев'ю або посиланням. */
+  TELEGRAM_MEDIA_INLINE_MAX_BYTES: z.coerce.number().int().positive().default(1_500_000),
+  /** get_media: найбільший файл, який сервер завантажує з Telegram (байти). Більший — відмова. */
+  TELEGRAM_MEDIA_MAX_BYTES: z.coerce.number().int().positive().default(20 * 1024 * 1024),
 
   // --- OAuth ---
   /** Пароль, яким ви підтверджуєте вхід на сторінці авторизації конектора. */

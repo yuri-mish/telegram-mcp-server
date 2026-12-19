@@ -1,4 +1,5 @@
 import type { Config } from '../config.js';
+import { ExpectedError } from '../errors.js';
 import { getLogger, withOperation } from '../logging/logger.js';
 import { fingerprint } from '../logging/redact.js';
 import { currentTrace } from '../logging/context.js';
@@ -40,10 +41,10 @@ export function checkFileLink(config: Config, link: string): URL {
   try {
     url = new URL(link.trim());
   } catch {
-    throw new Error('Це не посилання. Потрібне посилання з файлового сховища (кнопка «Поділитися»).');
+    throw new ExpectedError('Це не посилання. Потрібне посилання з файлового сховища (кнопка «Поділитися»).', 'invalid_link');
   }
   if (url.origin !== store.origin || !LINK_PATH.test(url.pathname) || url.search || url.username) {
-    throw new Error(`Приймаються лише посилання на файли з ${store.host} (кнопка «Поділитися»). Нічого не надіслано.`);
+    throw new ExpectedError(`Приймаються лише посилання на файли з ${store.host} (кнопка «Поділитися»). Нічого не надіслано.`, 'foreign_link');
   }
   return url;
 }
@@ -96,23 +97,23 @@ export async function downloadFile(config: Config, link: string): Promise<Downlo
     }
 
     if (response.status === 202) {
-      throw new Error('Файл зараз відновлюється з архіву сховища. Спробуйте за хвилину-дві.');
+      throw new ExpectedError('Файл зараз відновлюється з архіву сховища. Спробуйте за хвилину-дві.', 'restoring');
     }
-    if (response.status === 404) throw new Error('Файл за цим посиланням не знайдено.');
-    if (response.status === 410) throw new Error('Посилання відкликане або протерміноване.');
+    if (response.status === 404) throw new ExpectedError('Файл за цим посиланням не знайдено.', 'not_found');
+    if (response.status === 410) throw new ExpectedError('Посилання відкликане або протерміноване.', 'link_gone');
     if (!response.ok || !response.body) throw new Error(`Сховище відповіло ${response.status}. Нічого не надіслано.`);
 
     const declared = Number(response.headers.get('content-length') ?? 0);
-    if (declared > limit) throw new Error(`Файл більший за ${config.TELEGRAM_FILE_MAX_MB} МБ.`);
+    if (declared > limit) throw new ExpectedError(`Файл більший за ${config.TELEGRAM_FILE_MAX_MB} МБ.`, 'too_large');
 
     const chunks: Buffer[] = [];
     let total = 0;
     for await (const chunk of response.body) {
       total += chunk.byteLength;
-      if (total > limit) throw new Error(`Файл більший за ${config.TELEGRAM_FILE_MAX_MB} МБ.`);
+      if (total > limit) throw new ExpectedError(`Файл більший за ${config.TELEGRAM_FILE_MAX_MB} МБ.`, 'too_large');
       chunks.push(Buffer.from(chunk));
     }
-    if (total === 0) throw new Error('Файл порожній.');
+    if (total === 0) throw new ExpectedError('Файл порожній.', 'empty_file');
 
     const mime = (response.headers.get('content-type') ?? 'application/octet-stream').split(';')[0]!.trim().toLowerCase();
     l.info({ bytes: total, mime }, 'file downloaded');
@@ -145,13 +146,15 @@ export interface PreparedUpload {
   uploadUrl: string;
   maxBytes: number;
   uploadExpiresAt: string;
+  /** До коли сховище тримає файл (TTL бакета), якщо воно це повідомило. */
+  storedUntil?: string;
 }
 
 /**
  * Заводить у бакеті сервера порожній файл і повертає одноразове посилання для PUT.
  * Байти заливає сам Claude (curl -T), сервер їх не бачить до send_file.
  */
-export async function prepareUpload(config: Config, fileName: string): Promise<PreparedUpload> {
+export async function prepareUpload(config: Config, fileName: string, opts: { maxBytes?: number } = {}): Promise<PreparedUpload> {
   const name = safeName(fileName);
   return withOperation(log, 'files.prepareUpload', { bucket: config.TELEGRAM_FILE_STORE_BUCKET }, async (l) => {
     const ttlSeconds = 3600;
@@ -159,8 +162,9 @@ export async function prepareUpload(config: Config, fileName: string): Promise<P
       bucket: config.TELEGRAM_FILE_STORE_BUCKET,
       originalName: name,
       ttlSeconds,
-      maxBytes: config.TELEGRAM_FILE_MAX_MB * 1024 * 1024
+      maxBytes: opts.maxBytes ?? config.TELEGRAM_FILE_MAX_MB * 1024 * 1024
     });
+    // Лишається error: бакет мав би існувати, а квоту й розмір сховище перевіряє вже на PUT.
     if (status !== 201 || typeof data.id !== 'string' || typeof data.uploadUrl !== 'string') {
       l.warn({ status, code: data.code }, 'file store refused to create file');
       throw new Error(`Сховище не створило файл (${status}${data.code ? `, ${String(data.code)}` : ''}).`);
@@ -170,7 +174,8 @@ export async function prepareUpload(config: Config, fileName: string): Promise<P
       fileId: data.id,
       uploadUrl: data.uploadUrl,
       maxBytes: Number(data.maxBytes ?? 0),
-      uploadExpiresAt: new Date(Date.now() + ttlSeconds * 1000).toISOString()
+      uploadExpiresAt: new Date(Date.now() + ttlSeconds * 1000).toISOString(),
+      ...(typeof data.expiresAt === 'string' ? { storedUntil: data.expiresAt } : {})
     };
   });
 }
@@ -182,17 +187,95 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * на файли клієнта сервера, тож чужий file_id сюди не пролізе.
  */
 export async function downloadUploaded(config: Config, fileId: string): Promise<DownloadedFile> {
-  if (!UUID.test(fileId)) throw new Error('file_id має бути таким, як його повернув prepare_upload.');
+  if (!UUID.test(fileId)) throw new ExpectedError('file_id має бути таким, як його повернув prepare_upload.', 'invalid_file_id');
   const { status, data } = await storeApi(config, `/v1/files/${fileId}/sign`, { ttlSeconds: 300 });
-  if (status === 404) throw new Error('Файл із таким file_id не знайдено (або він уже видалений). Нічого не надіслано.');
+  if (status === 404) throw new ExpectedError('Файл із таким file_id не знайдено (або він уже видалений). Нічого не надіслано.', 'not_found');
   if (status !== 200 || typeof data.url !== 'string') throw new Error(`Сховище відповіло ${status}. Нічого не надіслано.`);
   try {
     return await downloadFile(config, data.url);
   } catch (err) {
     // Порожній файл = Claude ще не залив байти або заливка не вдалася.
     if (err instanceof Error && /не знайдено|порожній/.test(err.message)) {
-      throw new Error('Файл ще не залитий у сховище: спершу виконайте PUT на upload_url з prepare_upload. Нічого не надіслано.');
+      // cause — щоб зовнішня операція впізнала вже залоговану відмову і не писала другий рядок.
+      throw new ExpectedError('Файл ще не залитий у сховище: спершу виконайте PUT на upload_url з prepare_upload. Нічого не надіслано.', 'not_uploaded', {
+        cause: err
+      });
     }
     throw err;
   }
+}
+
+export interface SignedLink {
+  url: string;
+  expiresAt: string;
+}
+
+/**
+ * Підписане посилання на читання файлу сервера за file_id. Сховище видає його лише на
+ * файли клієнта сервера; саме посилання в логи не пишеться, лише відбиток.
+ */
+export async function signDownload(config: Config, fileId: string, ttlSeconds: number): Promise<SignedLink> {
+  if (!UUID.test(fileId)) throw new ExpectedError('Некоректний file_id.', 'invalid_file_id');
+  const { status, data } = await storeApi(config, `/v1/files/${fileId}/sign`, { ttlSeconds });
+  if (status === 404) throw new ExpectedError('Файл із таким file_id не знайдено (або він уже видалений).', 'not_found');
+  if (status !== 200 || typeof data.url !== 'string') throw new Error(`Сховище відповіло ${status}.`);
+  const expiresAt = typeof data.expiresAt === 'string' ? data.expiresAt : new Date(Date.now() + ttlSeconds * 1000).toISOString();
+  return { url: data.url, expiresAt };
+}
+
+export interface StoredFile {
+  fileId: string;
+  url: string;
+  urlExpiresAt: string;
+  storedUntil?: string;
+}
+
+/** Посилання на читання живе стільки ж, скільки файл у бакеті telegram (добу). */
+const STORED_LINK_TTL_SEC = 86_400;
+
+/**
+ * Кладе байти, отримані сервером (вкладення з Telegram), у бакет сервера тим самим шляхом,
+ * що й prepare_upload, тільки PUT робить сам сервер. Повертає file_id і посилання на читання.
+ * У логах — розмір, тип, file_id і відбиток посилання; ім'я файлу й посилання не пишуться.
+ */
+export async function storeFile(config: Config, fileName: string, mime: string, buffer: Buffer): Promise<StoredFile> {
+  const store = storeUrl(config);
+  return withOperation(log, 'files.store', { bucket: config.TELEGRAM_FILE_STORE_BUCKET, bytes: buffer.length, mime }, async (l) => {
+    const prepared = await prepareUpload(config, fileName, { maxBytes: buffer.length });
+    // upload_url видає сховище; байти власника не підуть нікуди, крім нього.
+    if (new URL(prepared.uploadUrl).origin !== store.origin) {
+      l.warn({ uploadFp: fingerprint(prepared.uploadUrl) }, 'upload url points outside the file store');
+      throw new Error('Сховище повернуло посилання на іншу адресу. Файл не збережено.');
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(prepared.uploadUrl, {
+        method: 'PUT',
+        redirect: 'error',
+        headers: { ...traceHeaders(), 'content-type': mime },
+        body: new Uint8Array(buffer),
+        signal: AbortSignal.timeout(config.TELEGRAM_TIMEOUT_MS * 2)
+      });
+    } catch (err) {
+      l.warn({ err }, 'file store unreachable');
+      throw new Error('Не вдалося залити файл у сховище. Спробуйте пізніше.');
+    }
+    if (response.status === 413) {
+      const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      throw data.code === 'quota_exceeded'
+        ? new ExpectedError('У сховищі вичерпано квоту бакета.', 'quota_exceeded')
+        : new ExpectedError('Файл завеликий для сховища.', 'too_large');
+    }
+    if (response.status !== 201 && response.status !== 200) {
+      l.warn({ status: response.status }, 'file store refused upload');
+      throw new Error(`Сховище не прийняло файл (${response.status}).`);
+    }
+
+    const link = await signDownload(config, prepared.fileId, STORED_LINK_TTL_SEC);
+    l.info({ fileId: prepared.fileId, linkFp: fingerprint(link.url) }, 'file stored');
+    const stored: StoredFile = { fileId: prepared.fileId, url: link.url, urlExpiresAt: link.expiresAt };
+    if (prepared.storedUntil) stored.storedUntil = prepared.storedUntil;
+    return stored;
+  });
 }

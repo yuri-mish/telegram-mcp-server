@@ -17,6 +17,7 @@ It installs with one command — see [Installing on a new server](#installing-on
 | `list_dialogs` | Chats, newest first; filters: folder, type, name substring, archive. |
 | `get_messages` | History of one chat, paged with `before_id`. |
 | `search_messages` | Search across all chats or within one. |
+| `get_media` | A message's attachment: photos and small images come back as images, anything else as a link to a file in the store. `get_messages` also describes attachments (`mediaInfo`). |
 | `send_message` | Send text (optionally as a reply). Disabled by default. |
 | `send_file`, `prepare_upload` | Send a photo or a file. Requires the [file-api](https://github.com/yuri-mish/file-api-server) file store — see below. |
 
@@ -59,6 +60,19 @@ To connect, once file-api is running:
    ```
    With the URL alone, "Share" links work; the key adds `prepare_upload`.
 3. Reconnect the connector in claude.ai — `send_file` and `prepare_upload` appear.
+
+### Attachments (`get_media`)
+
+`get_messages` and `search_messages` describe attachments in a `mediaInfo` field: kind (`photo`, `document`, `video`,
+`voice`, `sticker`, `gif`…), mime type, size, file name, duration and, for albums, a shared `groupedId`. `get_media`
+returns the file itself:
+
+- a photo as an image, at up to 1280 px on the longer side;
+- an image document (JPEG, PNG, WebP) up to `TELEGRAM_MEDIA_INLINE_MAX_BYTES` (1.5 MB by default) as an image, a larger one as a preview;
+- anything else, and anything with `as_link: true`, is put into the store bucket (the one `prepare_upload` uses; files
+  live one day) and returned as a `file_id` with a signed link. Needs `TELEGRAM_FILE_STORE_URL` and `TELEGRAM_FILE_STORE_KEY`.
+
+Files larger than `TELEGRAM_MEDIA_MAX_BYTES` (20 MB by default) are not downloaded.
 
 ## Logging
 

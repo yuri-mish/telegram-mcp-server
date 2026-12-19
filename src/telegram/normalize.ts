@@ -1,4 +1,5 @@
 import { Api } from 'telegram';
+import { type MediaInfo, describeMedia } from './media.js';
 
 export type PeerKind = 'user' | 'bot' | 'group' | 'channel' | 'unknown';
 
@@ -65,7 +66,10 @@ export interface NormalizedMessage {
   from?: PeerRef;
   out: boolean;
   text: string;
+  /** Тип вкладення (className без MessageMedia), як і раніше: photo, document, webPage… */
   media?: string;
+  /** Подробиці вкладення-файлу; сам файл — через get_media. */
+  mediaInfo?: MediaInfo;
   replyToMessageId?: number;
   forwardedFrom?: string;
   views?: number;
@@ -112,6 +116,8 @@ export function normalizeMessage(
     base.text = message.message ?? '';
     const media = mediaKind(message.media);
     if (media) base.media = media;
+    const mediaInfo = describeMedia(message.media, message.groupedId);
+    if (mediaInfo) base.mediaInfo = mediaInfo;
     if (message.replyTo instanceof Api.MessageReplyHeader && message.replyTo.replyToMsgId) {
       base.replyToMessageId = message.replyTo.replyToMsgId;
     }
